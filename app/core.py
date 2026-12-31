@@ -36,20 +36,58 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def validate_config(demo_key: str, voice_key: str, staff_actor: str):
-    if len(demo_key) < 16:
-        raise ValueError("Set NURTURE_DEMO_KEY to at least 16 characters")
-    if voice_key and (len(voice_key) < 16 or hmac.compare_digest(voice_key.encode(), demo_key.encode())):
-        raise ValueError("NURTURE_VOICE_SIGNING_KEY must be distinct from the demo key and at least 16 characters")
-    if not staff_actor.strip() or len(staff_actor) > 64:
-        raise ValueError("NURTURE_STAFF_ACTOR must be 1–64 characters")
+def validate_config(demo_key: str, voice_key: str, staff_actor: str, admin_key: str = "", admin_actor: str = "admin-demo"):
+    keys = [key for key in (demo_key, voice_key, admin_key) if key]
+    if not demo_key or any(not 16 <= len(key) <= 256 for key in keys):
+        raise ValueError("Configured demo credentials must be 16–256 characters; staff credential is required")
+    if len(set(keys)) != len(keys):
+        raise ValueError("Staff, voice and admin credentials must be distinct")
+    if any(not actor.strip() or len(actor) > 64 for actor in (staff_actor, admin_actor)):
+        raise ValueError("Configured actor labels must be 1–64 characters")
+
+
+def credential_matches(authorization: str, key: str):
+    scheme, _, token = authorization.partition(" ")
+    return bool(key) and scheme.lower() == "bearer" and hmac.compare_digest(token.encode(), key.encode())
 
 
 def staff_identity(authorization: str, demo_key: str, staff_actor: str):
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not hmac.compare_digest(token.encode(), demo_key.encode()):
+    if not credential_matches(authorization, demo_key):
         raise HTTPException(401, "Invalid staff demo credential", headers={"WWW-Authenticate": "Bearer"})
     return staff_actor
+
+
+def admin_identity(authorization: str, admin_key: str, admin_actor: str):
+    if not admin_key:
+        raise HTTPException(503, "Synthetic admin access not configured")
+    if not credential_matches(authorization, admin_key):
+        raise HTTPException(401, "Invalid admin demo credential", headers={"WWW-Authenticate": "Bearer"})
+    return admin_actor
+
+
+def session_identity(authorization: str, demo_key: str, staff_actor: str, admin_key: str, admin_actor: str):
+    if credential_matches(authorization, admin_key):
+        return {"actor": admin_actor, "role": "admin", "mode": "synthetic-only"}
+    return {"actor": staff_identity(authorization, demo_key, staff_actor), "role": "staff", "mode": "synthetic-only"}
+
+
+# Bounded anonymous aggregate: no patient aliases, event IDs, or individual audit records.
+ADMIN_COUNTS_SQL = """SELECT COUNT(*) AS cases,
+    COUNT(CASE WHEN status='pending' THEN 1 END) AS pending,
+    COUNT(CASE WHEN status='approved' THEN 1 END) AS approved,
+    COUNT(CASE WHEN status='rejected' THEN 1 END) AS rejected,
+    COUNT(CASE WHEN source='voice' THEN 1 END) AS voice,
+    COUNT(CASE WHEN source='email' THEN 1 END) AS email,
+    (SELECT COUNT(*) FROM (SELECT id FROM audit ORDER BY id DESC LIMIT 200)) AS audit_events
+    FROM (SELECT status,source FROM cases ORDER BY id DESC LIMIT 100)"""
+
+
+def admin_overview(counts, storage: str, voice_key: str):
+    return {"status": "ok", "mode": "synthetic-only", "storage": storage,
+            "counts": dict(counts), "limits": {"cases": 100, "audit_events": 200},
+            "integrations": {"voice_intake_configured": bool(voice_key), "telephony_live": False,
+                             "email_live": False, "ehr_live": False, "llm_live": False},
+            "role_model": "shared-demo-credentials", "tenant_isolation": False}
 
 
 async def signed_voice_referral(request: Request, voice_key: str, timestamp: str, signature: str) -> Referral:

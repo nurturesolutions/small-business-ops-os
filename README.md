@@ -24,7 +24,8 @@ Duplicate referrals are handled idempotently. A machine voice credential cannot 
 | Synthetic referral intake and visual Kanban | Implemented |
 | Human-approved scheduling, rejection and mock booking-conflict protection | Implemented |
 | Durable case state and actor-attributed audit events | Implemented |
-| Separate demo staff bearer and HMAC-signed machine access | Implemented |
+| Login screen, client workspace, separate platform admin overview | Implemented; demo shared keys, no individual identities |
+| Separate client/staff and admin bearer credentials, HMAC-signed machine access | Implemented; no cross-role data access |
 | Normalized Dograh-style webhook simulator and replay protection | Implemented; Dograh not connected |
 | Local FastAPI/SQLite and protected Cloudflare Workers/D1 | Implemented |
 | Interactive credential-free synthetic browser preview | Implemented; local-only sample actions |
@@ -65,13 +66,14 @@ source .venv/bin/activate
 pip install -r requirements-dev.txt
 export NURTURE_DEMO_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(24))')
 export NURTURE_VOICE_SIGNING_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(24))')
+export NURTURE_ADMIN_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(24))')
 echo "$NURTURE_DEMO_KEY"
 uvicorn app.main:from_env --factory --host 127.0.0.1 --port 8000
 ```
 
-Open http://127.0.0.1:8000 to explore the interactive, browser-local preview, or use Staff sign in with the configured demo key to create a synthetic backend referral and approve or reject it. The Kanban displays pending, approved and rejected tasks alongside the audit trail. The demo database persists by default in `nurture-demo.sqlite3`. Local interactive API docs: `/docs`.
+Open http://127.0.0.1:8000. Select Explore client demo or Explore admin demo to see browser-local previews without credentials. In the client login, use the configured staff key for synthetic backend referrals and decisions. In the admin login, use the independent admin key for aggregate system status only. The Kanban displays pending, approved and rejected tasks alongside the audit trail. The demo database persists by default in `nurture-demo.sqlite3`. Local interactive API docs: `/docs`.
 
-Alternatively, with Docker and Compose installed, export the same two keys and run `docker compose up --build`. The port is bound to localhost and the demo database persists in a named volume.
+Alternatively, with Docker and Compose installed, export the same independent demo keys and run `docker compose up --build`. The port is bound to localhost and the demo database persists in a named volume.
 
 ### Simulate a signed voice referral
 
@@ -85,7 +87,7 @@ Refresh the Kanban to see the pending task. The synthetic contract models a norm
 
 ### Access model
 
-Staff access uses the configured bearer credential; `GET /api/session` reports the demo staff identity and role. Set `NURTURE_STAFF_ACTOR` to name the demo actor in audit records. Synthetic voice intake uses a separate HMAC credential and can only create pending tasks. Keep credentials secret. Local shared credentials are not production identity management.
+Client/staff access uses the configured bearer credential; `GET /api/session` reports the verified demo identity and role. `NURTURE_STAFF_ACTOR` names the demo staff actor in audit records. The independent optional `NURTURE_ADMIN_KEY` authorizes only the admin overview (`GET /api/admin/overview`), with aggregate synthetic counts and integration readiness; it cannot access case records, audit details or client mutation APIs. `NURTURE_ADMIN_ACTOR` names the demo admin. A separate machine HMAC key authorizes signed synthetic voice intake only. Server and gateway enforce these boundaries independently. Shared demo keys are not production identity management; client onboarding, individual account provisioning, role administration and tenant isolation remain planned. Keep credentials secret.
 
 ## Verification
 
@@ -96,7 +98,7 @@ node --test cloudflare/gateway/test.mjs
 node tests/test_dashboard.mjs
 ```
 
-**Verified delivery:** 15 automated backend/gateway tests and the dashboard preview logic check passed, the local D1 migration passed, and a live signed synthetic voice referral was accepted through the deployed gateway, approved by staff, and recorded in the audit trail. Remote checks rejected missing staff credentials and voice credentials used as staff credentials (401), oversized payloads (413), and invalid voice signatures (401). The backend’s workers.dev and preview URLs are disabled; the gateway is enabled and D1 uses US jurisdiction.
+**Verified delivery:** 20 automated backend/gateway tests and the dashboard preview logic check passed, the local D1 migration passed, and a live signed synthetic voice referral was accepted through the deployed gateway, approved by staff, and recorded in the audit trail. Remote checks rejected missing staff credentials and voice credentials used as staff credentials (401), oversized payloads (413), and invalid voice signatures (401). Live client and admin sessions and the admin aggregate overview succeeded; cross-role and unauthenticated access returned 401. Browser navigation to the login, client and admin previews was verified. The backend’s workers.dev and preview URLs are disabled; the gateway is enabled and D1 uses US jurisdiction.
 
 Tests cover credential enforcement, separated trust roles, signed intake freshness, input validation, duplicate and conflicting events, approval/rejection, booking conflicts, persistence and audit actors. These results validate the synthetic workflow, not clinical readiness, regulatory compliance, production uptime or customer outcomes.
 

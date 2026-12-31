@@ -1,6 +1,7 @@
 """Private FastAPI Worker API: synthetic-only D1 persistence via service binding."""
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from core import Decision, Referral, now, signed_voice_referral, staff_identity, validate_config
+from core import (ADMIN_COUNTS_SQL, Decision, Referral, admin_identity, admin_overview, now,
+                  session_identity, signed_voice_referral, staff_identity, validate_config)
 
 app = FastAPI(title="Nurture Surgical OS — synthetic D1 API", version="0.3.0", docs_url=None, redoc_url=None, openapi_url=None)
 CASE_FIELDS = "id,event_id,source,demo_patient,requested_slot,status,created_at"
@@ -12,15 +13,16 @@ def config(request: Request):
         value = getattr(env, name, None)
         return value if isinstance(value, str) else default
     key, voice, actor = setting("NURTURE_DEMO_KEY"), setting("NURTURE_VOICE_SIGNING_KEY"), setting("NURTURE_STAFF_ACTOR", "staff-demo")
+    admin, admin_actor = setting("NURTURE_ADMIN_KEY"), setting("NURTURE_ADMIN_ACTOR", "admin-demo")
     try:
-        validate_config(key, voice, actor)
+        validate_config(key, voice, actor, admin, admin_actor)
     except ValueError as exc:
         raise HTTPException(503, "Synthetic credentials not configured") from exc
-    return key, voice, actor
+    return key, voice, actor, admin, admin_actor
 
 
 async def authorize(request: Request, authorization: str = Header(default="")):
-    key, _, actor = config(request)
+    key, _, actor, _, _ = config(request)
     return staff_identity(authorization, key, actor)
 
 
@@ -54,8 +56,17 @@ async def health():
 
 
 @app.get("/api/session")
-async def session(actor: str = Depends(authorize)):
-    return {"actor": actor, "role": "staff", "mode": "synthetic-only"}
+async def session(request: Request, authorization: str = Header(default="")):
+    key, _, actor, admin, admin_actor = config(request)
+    return session_identity(authorization, key, actor, admin, admin_actor)
+
+
+@app.get("/api/admin/overview")
+async def platform_overview(request: Request, authorization: str = Header(default="")):
+    _, voice, _, admin, admin_actor = config(request)
+    admin_identity(authorization, admin, admin_actor)
+    counts = (await rows(request.scope["env"].DB, ADMIN_COUNTS_SQL))[0]
+    return admin_overview(counts, "cloudflare-d1", voice)
 
 
 @app.post("/api/referrals")
@@ -65,7 +76,7 @@ async def intake(request: Request, referral: Referral, actor: str = Depends(auth
 
 @app.post("/api/voice/dograh")
 async def voice_intake(request: Request, x_nurture_timestamp: str = Header(default=""), x_nurture_signature: str = Header(default="")):
-    _, voice, _ = config(request)
+    _, voice, _, _, _ = config(request)
     referral = await signed_voice_referral(request, voice, x_nurture_timestamp, x_nurture_signature)
     return await create_referral(request.scope["env"].DB, referral, "dograh-demo")
 

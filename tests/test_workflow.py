@@ -91,6 +91,37 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(actors, {'referral_received':'dograh-demo', 'staff_approval_requested':'dograh-demo',
                                  'staff_approved':'test-staff', 'synthetic_slot_reserved':'test-staff'})
 
+    def test_admin_and_staff_roles_are_isolated(self):
+        admin_key = 'test-admin-key-12345'
+        app = create_app(self.path, 'test-key-123456789', 'voice-key-12345678', 'test-staff', admin_key, 'test-admin')
+        admin = TestClient(app, headers={'Authorization': 'Bearer ' + admin_key})
+        staff = TestClient(app, headers=self.client.headers)
+        self.assertEqual(admin.get('/api/session').json(), {'actor':'test-admin', 'role':'admin', 'mode':'synthetic-only'})
+        self.assertEqual(staff.get('/api/session').json()['role'], 'staff')
+        self.assertEqual(staff.get('/api/admin/overview').status_code, 401)
+        for path in ('/api/cases', '/api/audit'):
+            self.assertEqual(admin.get(path).status_code, 401)
+        self.assertEqual(admin.post('/api/referrals', json=self.payload()).status_code, 401)
+        case = staff.post('/api/referrals', json=self.payload()).json()
+        self.assertEqual(admin.post(f"/api/cases/{case['id']}/decision", json={'decision':'approved'}).status_code, 401)
+        self.assertEqual(self.voice(key=admin_key).status_code, 401)
+        self.assertEqual(self.voice().status_code, 200)
+        result = admin.get('/api/admin/overview')
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()['counts'], {'cases':2, 'pending':2, 'approved':0, 'rejected':0, 'voice':2, 'email':0, 'audit_events':4})
+        self.assertEqual(result.json()['role_model'], 'shared-demo-credentials')
+        self.assertFalse(result.json()['tenant_isolation'])
+        self.assertTrue(result.json()['integrations']['voice_intake_configured'])
+        self.assertNotIn('DEMO-001', result.text)
+        self.assertNotIn('DEMO-009', result.text)
+
+    def test_optional_admin_key_and_collision(self):
+        self.assertEqual(self.client.get('/api/admin/overview').status_code, 503)
+        self.assertEqual(self.client.get('/api/session').status_code, 200)
+        for key in ('test-key-123456789', 'voice-key-12345678', 'short'):
+            with self.assertRaises(ValueError):
+                create_app(self.path, 'test-key-123456789', 'voice-key-12345678', admin_key=key)
+
     def test_legacy_audit_actor_migration(self):
         db_path = Path(self.tmp.name) / 'legacy.db'
         with sqlite3.connect(db_path) as db:

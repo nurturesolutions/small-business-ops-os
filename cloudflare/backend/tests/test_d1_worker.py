@@ -101,11 +101,35 @@ class D1WorkerTest(unittest.TestCase):
         self.env.NURTURE_VOICE_SIGNING_KEY = self.env.NURTURE_DEMO_KEY
         self.assertEqual(self.client.get("/api/session").status_code, 503)
 
+    def test_admin_aggregate_only_and_role_isolation(self):
+        self.env.NURTURE_ADMIN_KEY = 'demo-admin-key-1234'
+        self.env.NURTURE_ADMIN_ACTOR = 'platform-demo'
+        self.assertEqual(self.client.get('/api/admin/overview').status_code,401)
+        case = self.client.post('/api/referrals', json=self.payload()).json()
+        self.assertEqual(self.voice().status_code,200)
+        self.client.headers.update({'Authorization':'Bearer demo-admin-key-1234'})
+        self.assertEqual(self.client.get('/api/session').json(), {'actor':'platform-demo','role':'admin','mode':'synthetic-only'})
+        self.assertEqual(self.client.get('/api/cases').status_code,401)
+        self.assertEqual(self.client.get('/api/audit').status_code,401)
+        self.assertEqual(self.client.post('/api/referrals',json=self.payload()).status_code,401)
+        self.assertEqual(self.decide(case).status_code,401)
+        result = self.client.get('/api/admin/overview')
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(result.json()['counts'],{'cases':2,'pending':2,'approved':0,'rejected':0,'voice':1,'email':1,'audit_events':4})
+        self.assertEqual(result.json()['storage'],'cloudflare-d1')
+        self.assertNotIn('DEMO-001',result.text)
+        self.env.NURTURE_ADMIN_KEY=self.env.NURTURE_DEMO_KEY
+        self.assertEqual(self.client.get('/api/admin/overview').status_code,503)
+
     def test_read_caps(self):
         for n in range(101):
             self.assertEqual(self.client.post("/api/referrals", json=self.payload()).status_code, 200)
         self.assertEqual(len(self.client.get("/api/cases").json()),100)
         self.assertEqual(len(self.client.get("/api/audit").json()),200)
+        self.env.NURTURE_ADMIN_KEY='demo-admin-key-1234'
+        self.client.headers.update({'Authorization':'Bearer demo-admin-key-1234'})
+        counts=self.client.get('/api/admin/overview').json()['counts']
+        self.assertEqual((counts['cases'],counts['audit_events']),(100,200))
 
 
 if __name__ == "__main__":

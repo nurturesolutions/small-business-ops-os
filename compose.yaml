@@ -7,6 +7,8 @@ services:
       NURTURE_DEMO_KEY: ${NURTURE_DEMO_KEY:?Set NURTURE_DEMO_KEY}
       NURTURE_VOICE_SIGNING_KEY: ${NURTURE_VOICE_SIGNING_KEY:-}
       NURTURE_STAFF_ACTOR: ${NURTURE_STAFF_ACTOR:-staff-demo}
+      NURTURE_ADMIN_KEY: ${NURTURE_ADMIN_KEY:-}
+      NURTURE_ADMIN_ACTOR: ${NURTURE_ADMIN_ACTOR:-admin-demo}
     volumes:
       - demo-data:/data
 volumes:

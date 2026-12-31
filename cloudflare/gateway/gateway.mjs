@@ -2,7 +2,7 @@ const MAX_BODY = 4096;
 const enc = new TextEncoder();
 const api = new Map([
   ['/api/session', 'GET'], ['/api/cases', 'GET'], ['/api/audit', 'GET'],
-  ['/api/referrals', 'POST'], ['/api/voice/dograh', 'POST'],
+  ['/api/referrals', 'POST'], ['/api/voice/dograh', 'POST'], ['/api/admin/overview', 'GET'],
 ]);
 
 function error(status, message, headers = {}) {
@@ -47,6 +47,8 @@ export default {
     if(request.method!==expected) return error(405,'Method not allowed',{Allow:expected});
     if(url.search) return error(400,'Query parameters are not supported');
     const voice=path==='/api/voice/dograh';
+    const admin=path==='/api/admin/overview';
+    let role=voice?'voice':admin?'admin':'staff';
     try {
       // Limit unauthenticated probes before any backend invocation. Per-location, not a global budget.
       const ip=request.headers.get('CF-Connecting-IP')||'unknown';
@@ -56,15 +58,20 @@ export default {
         if(!/^application\/json(?:;|$)/i.test(request.headers.get('content-type')||'') || request.headers.has('content-encoding')) return error(415,'JSON body required');
         body=await readBounded(request);if(body===null) return error(413,'Request too large');
       }
+      const keys=[env.NURTURE_DEMO_KEY,env.NURTURE_VOICE_SIGNING_KEY,env.NURTURE_ADMIN_KEY].filter(Boolean);
+      if(!env.NURTURE_DEMO_KEY || keys.some(key=>typeof key!=='string'||key.length<16||key.length>256)||new Set(keys).size!==keys.length) return error(503,'Demo credentials disabled or misconfigured');
       if(voice) {
-        if(!env.NURTURE_VOICE_SIGNING_KEY || env.NURTURE_VOICE_SIGNING_KEY.length<16 || env.NURTURE_VOICE_SIGNING_KEY===env.NURTURE_DEMO_KEY) return error(503,'Voice intake disabled');
+        if(!env.NURTURE_VOICE_SIGNING_KEY) return error(503,'Voice intake disabled');
         if(!await validVoice(request,env,body)) return error(401,'Unauthorized');
       } else {
-        if(!env.NURTURE_DEMO_KEY || env.NURTURE_DEMO_KEY.length<16) return error(503,'Staff access disabled');
+        if(admin&&!env.NURTURE_ADMIN_KEY) return error(503,'Admin access disabled');
         const header=request.headers.get('authorization')||'';
-        if(!header.toLowerCase().startsWith('bearer ')||!await sameSecret(header.slice(7),env.NURTURE_DEMO_KEY)) return error(401,'Unauthorized');
+        if(!header.toLowerCase().startsWith('bearer ')) return error(401,'Unauthorized');
+        const token=header.slice(7);
+        if(path==='/api/session' && await sameSecret(token,env.NURTURE_ADMIN_KEY)) role='admin';
+        else if(!await sameSecret(token,admin?env.NURTURE_ADMIN_KEY:env.NURTURE_DEMO_KEY)) return error(401,'Unauthorized');
       }
-      const {success}=await env.PER_ROLE.limit({key:voice?'voice':'staff',delta:expected==='POST'?3:1});
+      const {success}=await env.PER_ROLE.limit({key:role,delta:expected==='POST'?3:1});
       if(!success) return error(429,'Request budget temporarily exhausted',{'Retry-After':'60'});
       // No arbitrary URL, paid APIs, retries, or fallback origin. Backend repeats authorization.
       const headers=new Headers();

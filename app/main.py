@@ -8,7 +8,8 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.core import Decision, Referral, SLOTS, now, signed_voice_referral, staff_identity, validate_config
+from app.core import (ADMIN_COUNTS_SQL, Decision, Referral, SLOTS, admin_identity, admin_overview,
+                      now, session_identity, signed_voice_referral, staff_identity, validate_config)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases (
     id INTEGER PRIMARY KEY, event_id TEXT UNIQUE NOT NULL,
@@ -26,8 +27,9 @@ CREATE TABLE IF NOT EXISTS audit (
 """
 
 
-def create_app(db_path: str | Path, demo_key: str, voice_key: str = "", staff_actor: str = "staff-demo") -> FastAPI:
-    validate_config(demo_key, voice_key, staff_actor)
+def create_app(db_path: str | Path, demo_key: str, voice_key: str = "", staff_actor: str = "staff-demo",
+               admin_key: str = "", admin_actor: str = "admin-demo") -> FastAPI:
+    validate_config(demo_key, voice_key, staff_actor, admin_key, admin_actor)
 
     def connect():
         db = sqlite3.connect(db_path, timeout=5)
@@ -66,8 +68,14 @@ def create_app(db_path: str | Path, demo_key: str, voice_key: str = "", staff_ac
         return FileResponse(Path(__file__).with_name("dashboard.html"))
 
     @app.get("/api/session")
-    def session(actor: str = Depends(authorize)):
-        return {"actor": actor, "role": "staff", "mode": "synthetic-only"}
+    def session(authorization: str = Header(default="")):
+        return session_identity(authorization, demo_key, staff_actor, admin_key, admin_actor)
+
+    @app.get("/api/admin/overview")
+    def platform_overview(authorization: str = Header(default="")):
+        admin_identity(authorization, admin_key, admin_actor)
+        with closing(connect()) as db:
+            return admin_overview(db.execute(ADMIN_COUNTS_SQL).fetchone(), "sqlite", voice_key)
 
     def create_referral(referral: Referral, actor: str):
         values = (str(referral.event_id), referral.source, referral.demo_patient, referral.requested_slot)
@@ -132,4 +140,5 @@ def create_app(db_path: str | Path, demo_key: str, voice_key: str = "", staff_ac
 
 def from_env():
     return create_app(os.environ.get("NURTURE_DB", "nurture-demo.sqlite3"), os.environ.get("NURTURE_DEMO_KEY", ""),
-                      os.environ.get("NURTURE_VOICE_SIGNING_KEY", ""), os.environ.get("NURTURE_STAFF_ACTOR", "staff-demo"))
+                      os.environ.get("NURTURE_VOICE_SIGNING_KEY", ""), os.environ.get("NURTURE_STAFF_ACTOR", "staff-demo"),
+                      os.environ.get("NURTURE_ADMIN_KEY", ""), os.environ.get("NURTURE_ADMIN_ACTOR", "admin-demo"))

@@ -51,9 +51,10 @@ The cloud database tests exercise the actual SQL migration against a local SQLit
    uv run --locked pywrangler deploy
    uv run --locked pywrangler secret put NURTURE_DEMO_KEY
    uv run --locked pywrangler secret put NURTURE_VOICE_SIGNING_KEY
+   uv run --locked pywrangler secret put NURTURE_ADMIN_KEY
    ```
 
-   Select two independent randomly generated secrets (at least 16 characters), one for staff, one for synthetic machine voice intake. Backend can remain private and is fail-closed until configured.
+   Select three independent randomly generated secrets (at least 16 characters): one for client staff, one for synthetic machine voice intake, and one for admin aggregate access. Backend can remain private and is fail-closed until configured.
 3. Deploy the gateway only after the private backend is ready:
 
    ```sh
@@ -62,6 +63,7 @@ The cloud database tests exercise the actual SQL migration against a local SQLit
    npx wrangler@4.177.0 deploy --dry-run
    npx wrangler@4.177.0 secret put NURTURE_DEMO_KEY
    npx wrangler@4.177.0 secret put NURTURE_VOICE_SIGNING_KEY
+   npx wrangler@4.177.0 secret put NURTURE_ADMIN_KEY
    npx wrangler@4.177.0 deploy
    ```
 

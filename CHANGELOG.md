@@ -1,5 +1,11 @@
 # Changelog
 
+## Login and administration
+
+- Dedicated login screen, interactive client/admin previews, and role-specific authenticated workspaces.
+- Platform admin overview receives bounded synthetic aggregate counts and integration status only; client records and mutations remain restricted to client staff.
+- Separate optional admin credential and authorization at gateway and backend. Individual identities and tenant isolation remain readiness work.
+
 ## Surgical workspace preview
 
 - Responsive surgical-practice workspace with overview metrics, synthetic patient directory, referral Kanban, mock scheduling, communications, and audit views.
