@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from app.core import (ADMIN_COUNTS_SQL, Decision, Referral, SLOTS, admin_identity, admin_overview,
@@ -44,6 +45,7 @@ def create_app(db_path: str | Path, demo_key: str, voice_key: str = "", staff_ac
             db.execute("ALTER TABLE audit ADD COLUMN actor TEXT NOT NULL DEFAULT 'legacy-demo'")
 
     app = FastAPI(title="Nurture Surgical OS — synthetic demo", version="0.2.0")
+    app.mount("/assets", StaticFiles(directory=Path(__file__).with_name("assets")), name="assets")
 
     def authorize(authorization: str = Header(default="")):
         return staff_identity(authorization, demo_key, staff_actor)

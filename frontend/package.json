@@ -1,0 +1,18 @@
+{
+  "name": "nurture-openui-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild copilot.jsx --bundle --minify --format=iife --define:process.env.NODE_ENV='\"production\"' --outfile=../app/assets/copilot.js --legal-comments=eof",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "@openuidev/react-lang": "1.4.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

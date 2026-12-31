@@ -115,3 +115,9 @@ The longer-term goal is a reusable operations layer that can coexist with an EHR
 ## Cloudflare deployment
 
 See [the Worker gateway, private FastAPI Worker and D1 deployment guide](cloudflare/README.md) for configuration and cost boundaries. The existing demo is deployed at the gateway link above; the guide also documents the earlier dry-run checkpoint and the steps for a new deployment. A new deployment requires an authenticated Free account and a real D1 database ID. Do not expose the backend directly or send real patient information to the demo.
+
+### OpenUI practice copilot (synthetic demonstration)
+
+The client panel has a lightweight Copilot built on the open-source [OpenUI Lang](https://www.openui.com/docs/openui-lang/overview) parser and React renderer. Three sample prompts assemble typed metric, queue, note and navigation components from the currently loaded synthetic referrals. The UI can navigate to the existing staff review screens but cannot approve bookings or invoke write tools. Sample programs are deterministic, not LLM-generated; no provider, paid OpenUI Gateway, browser secrets, or external scripts are required. The runtime loads only when Copilot opens. Images are illustrative AI-generated editorial assets, not clinical images or actual patients.
+
+To rebuild the checked-in local bundle and validate the OpenUI programs: `cd frontend && OPENUI_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 npm ci && npm test && npm run build`. The runtime bundle is about 771 KiB uncompressed / 195 KiB gzip. A future live model integration should be separately configured per practice, with server-side credentials, authorization, safety and privacy review.
