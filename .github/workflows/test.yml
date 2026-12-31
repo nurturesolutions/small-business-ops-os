@@ -17,3 +17,4 @@ jobs:
         with:
           node-version: '24'
       - run: node --test cloudflare/gateway/test.mjs
+      - run: node tests/test_dashboard.mjs

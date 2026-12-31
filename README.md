@@ -1,12 +1,63 @@
-# small-business-ops-os
+# Nurture Surgical OS
 
-Secure, modular AI operations platform for small businesses: conversations, knowledge, scheduling, and human-approved actions.
+**AI-native coordination for independent surgical practices.**
 
-## First vertical: Nurture Surgical OS
+Part of `small-business-ops-os`, NurtureSolutions' modular operations platform for conversations, knowledge, scheduling, and human-approved actions. Our vision is to give practice teams one workspace for the administrative journey from referral to follow-up, while keeping staff in control of consequential actions and integrating with existing clinical systems.
 
-A **synthetic-data-only** prototype for surgical-practice coordination, not an EHR or clinical decision support product. The first slice models a normalized referral arriving by voice or email, a scheduling task, a staff decision, and a mock slot reservation with an audit trail.
+[View the live synthetic demo](https://nurture-surgical-gateway.nurturesolutions.workers.dev) · [First-release design](docs/first-release.md) · [Cloudflare deployment guide](cloudflare/README.md)
 
-### Run locally (Python 3.12)
+> **Portfolio demonstration only.** Use synthetic data exclusively. The demo is not an EHR, clinical decision support, patient-facing production service, or claim of HIPAA compliance. The interactive public preview uses only browser-local sample data; staff actions against the synthetic backend require the configured demo credential. No real patients, calls, email accounts, Epic system or clinical services are connected.
+
+## How it works
+
+1. A simulated voice or email referral enters the workspace as a pending scheduling task.
+2. Staff review the request on a Kanban board and approve or reject it.
+3. Approval reserves a synthetic slot; conflicting bookings are rejected.
+4. An audit trail records intake, decision and simulated reservation, with actor identities.
+
+Duplicate referrals are handled idempotently. A machine voice credential cannot approve tasks or inspect staff data. No language model is necessary for this first deterministic workflow.
+
+## Features
+
+| Capability | Status |
+|---|---|
+| Synthetic referral intake and visual Kanban | Implemented |
+| Human-approved scheduling, rejection and mock booking-conflict protection | Implemented |
+| Durable case state and actor-attributed audit events | Implemented |
+| Separate demo staff bearer and HMAC-signed machine access | Implemented |
+| Normalized Dograh-style webhook simulator and replay protection | Implemented; Dograh not connected |
+| Local FastAPI/SQLite and protected Cloudflare Workers/D1 | Implemented |
+| Interactive credential-free synthetic browser preview | Implemented; local-only sample actions |
+| Overview, patient directory, referral Kanban, mock schedule, communications and audit views | Implemented |
+| Live voice agent and trusted signing bridge | Planned |
+| Email extraction with constrained outputs and offline evaluation | Planned |
+| FHIR/Epic scheduling sandbox and failure-path tests | Planned |
+| Surgical task templates, documentation drafts and staff copilot | Exploration |
+| Individual identity, tenant isolation and pilot readiness review | Required before real practice use |
+
+## Architecture
+
+```mermaid
+flowchart TD
+    Staff[Staff browser / Kanban]
+    Voice[Synthetic voice simulator]
+    Gateway[Cloudflare Worker gateway]
+    Backend[Private Python / FastAPI Worker]
+    D1[(Cloudflare D1)]
+    Local[Local FastAPI server]
+    SQLite[(SQLite)]
+    Staff -->|Bearer-authenticated actions| Gateway
+    Voice -->|HMAC-signed referral| Gateway
+    Gateway -->|Service binding| Backend
+    Backend --> D1
+    Staff -. Local development .-> Local
+    Voice -. Local development .-> Local
+    Local --> SQLite
+```
+
+The cloud gateway restricts methods and paths, bounds request bodies, checks authentication, and applies approximate rate limits. The backend independently validates access. D1 enforces booking uniqueness and writes audit events atomically. The local SQLite path uses transactions and database constraints. Both paths share synthetic API contracts and signature validation.
+
+## Run locally (Python 3.12)
 
 ```sh
 python -m venv .venv
@@ -18,43 +69,47 @@ echo "$NURTURE_DEMO_KEY"
 uvicorn app.main:from_env --factory --host 127.0.0.1 --port 8000
 ```
 
-Open http://127.0.0.1:8000, enter the demo key, create a synthetic referral, then approve or reject it. The visual Kanban shows pending, approved and rejected tasks alongside the audit trail. The demo database persists by default in `nurture-demo.sqlite3`. Interactive API docs: `/docs`.
+Open http://127.0.0.1:8000 to explore the interactive, browser-local preview, or use Staff sign in with the configured demo key to create a synthetic backend referral and approve or reject it. The Kanban displays pending, approved and rejected tasks alongside the audit trail. The demo database persists by default in `nurture-demo.sqlite3`. Local interactive API docs: `/docs`.
 
-Alternatively, with Docker and Compose installed, export the same key and run `docker compose up --build`. The port is bound to localhost and the demo database persists in a named volume.
+Alternatively, with Docker and Compose installed, export the same two keys and run `docker compose up --build`. The port is bound to localhost and the demo database persists in a named volume.
 
-### Authentication and authorization
+### Simulate a signed voice referral
 
-The local prototype has two distinct trust boundaries: staff access via the configured bearer credential, and machine voice intake via a separate HMAC signing credential. Signed voice intake can create pending tasks only, never approve requests or inspect the task board. `GET /api/session` reports the demo staff identity and role. `NURTURE_STAFF_ACTOR` optionally names the demo staff actor in the audit record. No real patient data or live external calls are supported. Production requires individual identity-provider-backed accounts, validated roles, tenant isolation and the additional safeguards in the design document.
-
-### Phone-assistant adapter (synthetic)
-
-With the independent `NURTURE_VOICE_SIGNING_KEY` exported in the server and test shell, simulate a signed call result:
+With `NURTURE_VOICE_SIGNING_KEY` exported in the server and test shell:
 
 ```sh
 python scripts/simulate_voice.py
 ```
 
-Refresh the Kanban; a new pending voice referral appears. The input contract models a normalized Dograh webhook result with a run ID, a synthetic patient alias, a mock slot, and an appointment-request disposition. The adapter validates a signed request and prevents duplicate referral creation. [Dograh webhook configuration](https://docs.dograh.com/developer/webhooks) supports custom payloads and authentication headers; a trusted bridge must sign its normalized payload for this endpoint. Dograh itself is not deployed or connected. No phone number, speech model, provider key or patient call is needed for the simulator.
+Refresh the Kanban to see the pending task. The synthetic contract models a normalized Dograh-style call result with a run ID, synthetic patient alias, mock slot and appointment-request disposition. [Dograh webhook configuration](https://docs.dograh.com/developer/webhooks) supports custom payloads and authentication headers; a trusted bridge must sign the normalized payload for this endpoint. No phone number, speech model, provider key or patient call is required.
 
-### Verify
+### Access model
+
+Staff access uses the configured bearer credential; `GET /api/session` reports the demo staff identity and role. Set `NURTURE_STAFF_ACTOR` to name the demo actor in audit records. Synthetic voice intake uses a separate HMAC credential and can only create pending tasks. Keep credentials secret. Local shared credentials are not production identity management.
+
+## Verification
 
 ```sh
 python -m unittest discover -s tests -v
+python -m unittest discover -s cloudflare/backend/tests -v
+node --test cloudflare/gateway/test.mjs
+node tests/test_dashboard.mjs
 ```
 
-Covered: credential enforcement and separated trust roles, signed intake freshness and replay protection, input boundaries, duplicate webhooks, conflicting replays, staff approval/rejection, double-booking protection, durable state and audit actors. Gateway tests: `node --test cloudflare/gateway/test.mjs`.
+**Verified delivery:** 15 automated backend/gateway tests and the dashboard preview logic check passed, the local D1 migration passed, and a live signed synthetic voice referral was accepted through the deployed gateway, approved by staff, and recorded in the audit trail. Remote checks rejected missing staff credentials and voice credentials used as staff credentials (401), oversized payloads (413), and invalid voice signatures (401). The backend’s workers.dev and preview URLs are disabled; the gateway is enabled and D1 uses US jurisdiction.
 
-### What is deliberately not connected
+Tests cover credential enforcement, separated trust roles, signed intake freshness, input validation, duplicate and conflicting events, approval/rejection, booking conflicts, persistence and audit actors. These results validate the synthetic workflow, not clinical readiness, regulatory compliance, production uptime or customer outcomes.
 
-No real patient data, live phone calls, email accounts, LLM, Epic or other clinical system. The two fixed synthetic slots demonstrate the scheduling contract only. No live bookings or clinical recommendations are made. The local demo credentials are not production identity management. Do not expose this prototype publicly or enter patient information. See [scope and design](docs/first-release.md).
+## Roadmap
 
-### First integration roadmap
+1. Deploy and test a Dograh voice agent and trusted signing bridge with fictional scenarios.
+2. Add an inbound email adapter with synthetic messages, constrained extraction and an evaluation dataset.
+3. Integrate a FHIR scheduling sandbox, reading availability and booking only through approved actions and supported API configuration.
+4. Explore reusable surgical coordination templates, clinician-reviewed drafts and a permission-aware staff copilot.
+5. Validate the workflow with practice operators; complete security, privacy, operational, contractual and integration readiness reviews before a real-data pilot.
 
-1. Deploy and test a Dograh voice agent and its trusted webhook bridge using fictional scenarios.
-2. Inbound email adapter with synthetic messages and constrained model extraction.
-3. FHIR scheduling sandbox: read availability and book only after approved action (subject to supported API configuration).
-4. Real practice pilot only after security, privacy, operational, integration and contractual readiness review.
+The longer-term goal is a reusable operations layer that can coexist with an EHR. Replacing an EHR or supporting clinical decisions is outside the current release scope.
 
 ## Cloudflare deployment
 
-See [free-tier Worker gateway + private FastAPI Worker + D1 deployment](cloudflare/README.md). The local Docker and SQLite development path remains supported. A Cloudflare deployment requires an authenticated Free account and real D1 database ID.
+See [the Worker gateway, private FastAPI Worker and D1 deployment guide](cloudflare/README.md) for configuration and cost boundaries. The existing demo is deployed at the gateway link above; the guide also documents the earlier dry-run checkpoint and the steps for a new deployment. A new deployment requires an authenticated Free account and a real D1 database ID. Do not expose the backend directly or send real patient information to the demo.
