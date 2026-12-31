@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
+import test from 'node:test';
+import gateway from './gateway.mjs';
+const staff='local-demo-staff-key'; const voice='local-demo-voice-key';
+function env(){const calls=[];return {calls,NURTURE_DEMO_KEY:staff,NURTURE_VOICE_SIGNING_KEY:voice,PER_IP:{limit:async()=>({success:true})},PER_ROLE:{limit:async()=>({success:true})},API:{fetch:async r=>{calls.push(r);return Response.json({ok:true});}}};}
+const request=(path,init={})=>new Request('https://demo.invalid'+path,init);
+const auth={authorization:'Bearer '+staff};
+const post=(path,body,headers={})=>request(path,{method:'POST',headers:{'content-type':'application/json',...headers},body});
+function signed(body,ts=String(Math.floor(Date.now()/1000))) {return {'x-nurture-timestamp':ts,'x-nurture-signature':'sha256='+createHmac('sha256',voice).update(ts+'.'+body).digest('hex')};}
+test('unknown path, wrong method and unauthorized requests never reach the backend',async()=>{const e=env();assert.equal((await gateway.fetch(request('/admin'),e)).status,404);assert.equal((await gateway.fetch(request('/api/referrals'),e)).status,405);assert.equal((await gateway.fetch(request('/api/cases'),e)).status,401);assert.equal((await gateway.fetch(request('/api/cases',{headers:{authorization:'Bearer '+voice}}),e)).status,401);assert.equal(e.calls.length,0);});
+test('staff GET is forwarded only through a fixed service binding',async()=>{const e=env();const r=await gateway.fetch(request('/api/cases',{headers:auth}),e);assert.equal(r.status,200);assert.equal(e.calls[0].url,'https://internal.invalid/api/cases');assert.equal(r.headers.get('cache-control'),'no-store');});
+test('oversized payload and rate limits fail closed',async()=>{const e=env();assert.equal((await gateway.fetch(post('/api/referrals','x'.repeat(4097),auth),e)).status,413);e.PER_IP.limit=async()=>({success:false});assert.equal((await gateway.fetch(request('/api/cases',{headers:auth}),e)).status,429);assert.equal(e.calls.length,0);});
+test('voice signature, body tampering and timestamp freshness',async()=>{const e=env(),payload='{"run_id":1}';assert.equal((await gateway.fetch(post('/api/voice/dograh',payload,signed(payload)),e)).status,200);assert.equal(await e.calls[0].text(),payload);assert.equal((await gateway.fetch(post('/api/voice/dograh','{}',signed(payload)),e)).status,401);assert.equal((await gateway.fetch(post('/api/voice/dograh',payload,signed(payload,'1000000000')),e)).status,401);assert.equal(e.calls.length,1);});
+test('disabled secret, role limit and provider errors do not forward/fallback',async()=>{const e=env();e.NURTURE_DEMO_KEY='';assert.equal((await gateway.fetch(request('/api/cases',{headers:auth}),e)).status,503);e.NURTURE_DEMO_KEY=staff;e.PER_ROLE.limit=async()=>({success:false});assert.equal((await gateway.fetch(request('/api/cases',{headers:auth}),e)).status,429);assert.equal(e.calls.length,0);e.PER_ROLE.limit=async()=>({success:true});e.API.fetch=async()=>{throw Error('unavailable');};assert.equal((await gateway.fetch(request('/api/cases',{headers:auth}),e)).status,503);});

@@ -1,18 +1,14 @@
 """Synthetic referral coordination demo. No clinical data or real appointments."""
-import hmac
 import os
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
-from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
-SLOTS = ("2030-01-15 09:00 UTC", "2030-01-15 10:00 UTC")
+from app.core import Decision, Referral, SLOTS, now, signed_voice_referral, staff_identity, validate_config
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS cases (
     id INTEGER PRIMARY KEY, event_id TEXT UNIQUE NOT NULL,
@@ -25,31 +21,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_booking_per_slot ON cases(requested_slot)
     WHERE status = 'approved';
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL REFERENCES cases(id),
-    action TEXT NOT NULL, occurred_at TEXT NOT NULL
+    action TEXT NOT NULL, occurred_at TEXT NOT NULL, actor TEXT NOT NULL
 );
 """
 
 
-class Referral(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    event_id: UUID
-    source: Literal["voice", "email"]
-    demo_patient: str = Field(pattern=r"^DEMO-[0-9]{3}$", min_length=8, max_length=8)
-    requested_slot: Literal["2030-01-15 09:00 UTC", "2030-01-15 10:00 UTC"]
-
-
-class Decision(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    decision: Literal["approved", "rejected"]
-
-
-def now():
-    return datetime.now(timezone.utc).isoformat()
-
-
-def create_app(db_path: str | Path, demo_key: str) -> FastAPI:
-    if len(demo_key) < 16:
-        raise ValueError("Set NURTURE_DEMO_KEY to at least 16 characters")
+def create_app(db_path: str | Path, demo_key: str, voice_key: str = "", staff_actor: str = "staff-demo") -> FastAPI:
+    validate_config(demo_key, voice_key, staff_actor)
 
     def connect():
         db = sqlite3.connect(db_path, timeout=5)
@@ -57,18 +35,19 @@ def create_app(db_path: str | Path, demo_key: str) -> FastAPI:
         db.execute("PRAGMA foreign_keys = ON")
         return db
 
-    with closing(connect()) as db:
+    with closing(connect()) as db, db:
         db.executescript(SCHEMA)
+        db.execute("BEGIN IMMEDIATE")
+        if "actor" not in {row["name"] for row in db.execute("PRAGMA table_info(audit)")}:
+            db.execute("ALTER TABLE audit ADD COLUMN actor TEXT NOT NULL DEFAULT 'legacy-demo'")
 
-    app = FastAPI(title="Nurture Surgical OS — synthetic demo", version="0.1.0")
+    app = FastAPI(title="Nurture Surgical OS — synthetic demo", version="0.2.0")
 
     def authorize(authorization: str = Header(default="")):
-        scheme, _, token = authorization.partition(" ")
-        if scheme.lower() != "bearer" or not hmac.compare_digest(token.encode(), demo_key.encode()):
-            raise HTTPException(401, "Invalid demo credential", headers={"WWW-Authenticate": "Bearer"})
+        return staff_identity(authorization, demo_key, staff_actor)
 
-    def write_audit(db, case_id, action):
-        db.execute("INSERT INTO audit(case_id, action, occurred_at) VALUES (?, ?, ?)", (case_id, action, now()))
+    def write_audit(db, case_id, action, actor):
+        db.execute("INSERT INTO audit(case_id, action, occurred_at, actor) VALUES (?, ?, ?, ?)", (case_id, action, now(), actor))
 
     @app.middleware("http")
     async def prevent_cache(request, call_next):
@@ -86,8 +65,11 @@ def create_app(db_path: str | Path, demo_key: str) -> FastAPI:
     def dashboard():
         return FileResponse(Path(__file__).with_name("dashboard.html"))
 
-    @app.post("/api/referrals", dependencies=[Depends(authorize)])
-    def intake(referral: Referral):
+    @app.get("/api/session")
+    def session(actor: str = Depends(authorize)):
+        return {"actor": actor, "role": "staff", "mode": "synthetic-only"}
+
+    def create_referral(referral: Referral, actor: str):
         values = (str(referral.event_id), referral.source, referral.demo_patient, referral.requested_slot)
         with closing(connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -97,17 +79,29 @@ def create_app(db_path: str | Path, demo_key: str) -> FastAPI:
                     raise HTTPException(409, "Event ID already used with different data")
                 return dict(record)
             cursor = db.execute("INSERT INTO cases(event_id, source, demo_patient, requested_slot, created_at) VALUES (?, ?, ?, ?, ?)", (*values, now()))
-            write_audit(db, cursor.lastrowid, "referral_received")
-            write_audit(db, cursor.lastrowid, "staff_approval_requested")
+            write_audit(db, cursor.lastrowid, "referral_received", actor)
+            write_audit(db, cursor.lastrowid, "staff_approval_requested", actor)
             return dict(db.execute("SELECT * FROM cases WHERE id = ?", (cursor.lastrowid,)).fetchone())
+
+    @app.post("/api/referrals")
+    def intake(referral: Referral, actor: str = Depends(authorize)):
+        return create_referral(referral, actor)
+
+    @app.post("/api/voice/dograh")
+    async def voice_intake(request: Request, x_nurture_timestamp: str = Header(default=""),
+                           x_nurture_signature: str = Header(default="")):
+        """Local signed simulator/bridge; Dograh native payload auth is not HMAC."""
+        referral = await signed_voice_referral(request, voice_key, x_nurture_timestamp, x_nurture_signature)
+        # Keep the SQLite transaction out of the async request event loop.
+        return await run_in_threadpool(create_referral, referral, "dograh-demo")
 
     @app.get("/api/cases", dependencies=[Depends(authorize)])
     def cases():
         with closing(connect()) as db:
             return [dict(row) for row in db.execute("SELECT * FROM cases ORDER BY id DESC")]
 
-    @app.post("/api/cases/{case_id}/decision", dependencies=[Depends(authorize)])
-    def staff_decision(case_id: int, decision: Decision):
+    @app.post("/api/cases/{case_id}/decision")
+    def staff_decision(case_id: int, decision: Decision, actor: str = Depends(authorize)):
         try:
             with closing(connect()) as db, db:
                 db.execute("BEGIN IMMEDIATE")
@@ -119,9 +113,9 @@ def create_app(db_path: str | Path, demo_key: str) -> FastAPI:
                 if record["status"] != "pending":
                     raise HTTPException(409, "Case already decided")
                 db.execute("UPDATE cases SET status = ? WHERE id = ?", (decision.decision, case_id))
-                write_audit(db, case_id, "staff_" + decision.decision)
+                write_audit(db, case_id, "staff_" + decision.decision, actor)
                 if decision.decision == "approved":
-                    write_audit(db, case_id, "synthetic_slot_reserved")
+                    write_audit(db, case_id, "synthetic_slot_reserved", actor)
                 return dict(db.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone())
         except sqlite3.IntegrityError as exc:
             if "cases.requested_slot" not in str(exc):
@@ -137,4 +131,5 @@ def create_app(db_path: str | Path, demo_key: str) -> FastAPI:
 
 
 def from_env():
-    return create_app(os.environ.get("NURTURE_DB", "nurture-demo.sqlite3"), os.environ.get("NURTURE_DEMO_KEY", ""))
+    return create_app(os.environ.get("NURTURE_DB", "nurture-demo.sqlite3"), os.environ.get("NURTURE_DEMO_KEY", ""),
+                      os.environ.get("NURTURE_VOICE_SIGNING_KEY", ""), os.environ.get("NURTURE_STAFF_ACTOR", "staff-demo"))

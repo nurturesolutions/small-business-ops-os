@@ -1,0 +1,8 @@
+/src/core.py
+/.venv/
+/.wrangler/
+/.dev.vars*
+
+/.venv-workers/
+/python_modules/
+/pylock.toml

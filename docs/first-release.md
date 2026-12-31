@@ -12,13 +12,15 @@ Help staff follow an administrative referral from initial contact to scheduling 
 - No live external system or patient record is accessed.
 
 ## Design decision
-Use FastAPI, a server-served HTML dashboard and SQLite for the first locally runnable slice. A transaction protects state changes and their associated audit events; database uniqueness prevents duplicate events and mock double bookings. A shared bearer credential protects the demo endpoints. The mocked voice/email entry points accept a narrow structured payload, avoiding free-form patient data and prompt injection exposure in this release. No framework or agent service is needed to prove the core workflow.
+Use FastAPI, a server-served HTML dashboard and SQLite for the first locally runnable slice. A transaction protects state changes and their associated audit events; database uniqueness prevents duplicate events and mock double bookings. A staff bearer credential protects staff endpoints; a separate machine HMAC credential authorizes normalized synthetic voice intake only. The staff and machine roles cannot substitute for each other. Approval and intake events identify their demo actor. The mocked voice/email entry points accept a narrow structured payload, avoiding free-form patient data and prompt injection exposure in this release. No framework or agent service is needed to prove the core workflow.
 
-Before a deployment using patient information, replace the demo credential with authenticated users and role-based authorization, enforce tenant isolation, implement secure secret handling, audit access and tamper resistance, backup/restore procedures, observability and incident response. Use authorized vendor integrations, data minimization, documented risk analysis, and applicable agreements. Real clinical and scheduling requirements must be validated with a practice and qualified privacy/security professionals.
+Before a deployment using patient information, replace the demo credentials with authenticated individual users and managed machine identities and role-based authorization, enforce tenant isolation, implement secure secret handling, audit access and tamper resistance, backup/restore procedures, observability and incident response. Use authorized vendor integrations, data minimization, documented risk analysis, and applicable agreements. Real clinical and scheduling requirements must be validated with a practice and qualified privacy/security professionals.
 
 ## Delivery milestones
 - [x] Local synthetic referral/task/approval path
-- [ ] Signed voice webhook adapter (Dograh)
+- [x] Signed synthetic Dograh-style voice intake adapter
+- [x] Visual Kanban and separate demo staff/machine access boundaries
+- [ ] Deploy Dograh and test an authenticated signing bridge with synthetic calls
 - [ ] Constrained email extraction and offline evaluation set
 - [ ] Epic/FHIR sandbox integration and failure-path tests
 - [ ] Customer discovery and pilot readiness checklist
